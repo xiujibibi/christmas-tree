@@ -38,7 +38,7 @@
         .status-indicator.active { color: #55ff55; }
         #weather-status { color: #88ccff; font-weight: bold; }
 
-        /* --- [新增] 手機版控制介面樣式 --- */
+        /* --- 手機版控制介面樣式 --- */
         #mobile-controls {
             display: none; /* 預設隱藏，JS 偵測到手機才開啟 */
             position: absolute;
@@ -49,6 +49,7 @@
             z-index: 20;
             padding: 0 10px;
             box-sizing: border-box;
+            transition: opacity 0.3s ease;
         }
 
         .ctrl-group {
@@ -64,23 +65,48 @@
             gap: 10px;
         }
 
+        /* [修改] 按鈕透明度大幅降低 */
         .m-btn {
-            background: rgba(255, 255, 255, 0.15);
-            border: 1px solid rgba(255, 255, 255, 0.3);
-            color: white;
+            background: rgba(255, 255, 255, 0.06); /* 從 0.15 降至 0.06 */
+            border: 1px solid rgba(255, 255, 255, 0.15); /* 邊框也變淡 */
+            color: rgba(255, 255, 255, 0.9);
             padding: 10px 15px;
             border-radius: 20px;
             font-size: 14px;
-            backdrop-filter: blur(4px);
+            backdrop-filter: blur(2px); /* 模糊度稍微降低 */
             text-shadow: 1px 1px 2px black;
             user-select: none;
             touch-action: manipulation;
             text-align: center;
             min-width: 60px;
+            transition: background 0.2s, border-color 0.2s;
         }
 
-        .m-btn:active { background: rgba(255, 255, 255, 0.4); }
-        .m-btn.active { border-color: #55ff55; color: #55ff55; background: rgba(85, 255, 85, 0.1); }
+        .m-btn:active { background: rgba(255, 255, 255, 0.25); }
+        .m-btn.active { border-color: rgba(85, 255, 85, 0.6); color: #88ff88; background: rgba(85, 255, 85, 0.08); }
+
+        /* --- [新增] UI 開關按鈕樣式 --- */
+        #ui-switch {
+            display: none; /* 手機版才顯示 */
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            width: 36px;
+            height: 36px;
+            line-height: 36px;
+            text-align: center;
+            background: rgba(0, 0, 0, 0.2);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            color: rgba(255, 255, 255, 0.5);
+            border-radius: 50%;
+            font-size: 16px;
+            z-index: 30;
+            cursor: pointer;
+            user-select: none;
+            backdrop-filter: blur(2px);
+            transition: all 0.3s;
+        }
+        #ui-switch:active { background: rgba(255, 255, 255, 0.2); color: white; }
     </style>
 </head>
 <body>
@@ -107,6 +133,8 @@
     </div>
 
     <div id="hint">若鍵盤無反應，請先點擊一下畫面</div>
+
+    <div id="ui-switch">👁️</div>
 
     <div id="mobile-controls">
         <div class="ctrl-group">
@@ -146,9 +174,10 @@
 
         // 若是手機，調整 UI 顯示
         if (isMobile) {
-            document.getElementById('info').style.display = 'none'; // 隱藏鍵盤說明
+            document.getElementById('info').style.display = 'none';
             document.getElementById('hint').style.display = 'none';
-            document.getElementById('mobile-controls').style.display = 'block'; // 顯示觸控按鈕
+            document.getElementById('mobile-controls').style.display = 'block';
+            document.getElementById('ui-switch').style.display = 'block'; // 顯示開關
         }
 
         // --- 全域狀態變數 ---
@@ -168,14 +197,13 @@
         const maxTreeParticles = densityLevels[2]; 
 
         // 緞帶狀態
-        let currentRibbonMode = 3; // 0:無, 1:白, 2:藍, 3:全
+        let currentRibbonMode = 3; 
 
         // --- 初始化場景 ---
         const scene = new THREE.Scene();
         scene.fog = new THREE.FogExp2(0x000000, 0.0015);
 
         const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 2000); 
-        // 手機版視角稍微拉遠一點
         camera.position.set(0, 60, isMobile ? 200 : 160); 
 
         const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -191,7 +219,6 @@
         controls.minDistance = 20;
         controls.maxDistance = 450;
         
-        // [修改] 手機版開啟縮放 (Pinch-to-zoom)，電腦版保持原本的 wheel 邏輯
         if (isMobile) {
             controls.enableZoom = true;
         } else {
@@ -241,7 +268,7 @@
         // ==========================================================================
         // --- 2. 製作廣域物理飄動雪花 ---
         // ==========================================================================
-        const snowCount = isMobile ? 3000 : 6000; // 手機版減少粒子優化效能
+        const snowCount = isMobile ? 3000 : 6000; 
         const snowGeometry = new THREE.BufferGeometry();
         const snowPositions = new Float32Array(snowCount * 3);
         const snowData = [];
@@ -531,7 +558,6 @@
         function toggleWeather() {
             weatherMode = (weatherMode + 1) % 4;
             const statusMap = ["平靜", "風雪", "暴風雪", "隨機"];
-            // 若為手機版，可考慮加個 toast 提示，這裡僅更新 UI
             if(!isMobile) document.getElementById('weather-status').innerText = statusMap[weatherMode];
         }
 
@@ -605,6 +631,26 @@
             btnUp.addEventListener('touchend', (e) => { e.preventDefault(); moveUp = false; });
             btnDown.addEventListener('touchstart', (e) => { e.preventDefault(); moveDown = true; });
             btnDown.addEventListener('touchend', (e) => { e.preventDefault(); moveDown = false; });
+
+            // [新增] UI 顯示/隱藏切換
+            const uiSwitch = document.getElementById('ui-switch');
+            const controlsDiv = document.getElementById('mobile-controls');
+            let uiVisible = true;
+
+            uiSwitch.addEventListener('click', () => {
+                uiVisible = !uiVisible;
+                if(uiVisible) {
+                    controlsDiv.style.opacity = '1';
+                    controlsDiv.style.pointerEvents = 'none'; // 恢復穿透設定 (內部按鈕有 auto)
+                    // 但因為父層設了 opacity 0, pointer-events 也要小心
+                    // 最簡單是用 display 或 opacity
+                    controlsDiv.style.display = 'block';
+                    uiSwitch.style.opacity = '1';
+                } else {
+                    controlsDiv.style.display = 'none';
+                    uiSwitch.style.opacity = '0.3'; // 按鈕變更淡
+                }
+            });
         }
 
         // --- 動畫循環 ---
