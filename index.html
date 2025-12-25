@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>聖誕樹</title>
+    <style>
+        body { margin: 0; background-color: #000; overflow: hidden; touch-action: none; /* 禁止手機預設手勢 */ }
+        canvas { display: block; }
+        
+        /* 頂部資訊列樣式 (電腦版顯示) */
+        #info {
+            position: absolute; top: 10px; width: 100%; text-align: center;
+            color: white; font-family: Arial, sans-serif; pointer-events: none;
+            text-shadow: 0 0 5px rgba(0,0,0,0.8);
+            line-height: 1.6; z-index: 10; user-select: none; transition: opacity 0.3s;
+        }
+        
+        /* 底部提示樣式 */
+        #hint {
+            position: absolute; bottom: 20px; width: 100%; text-align: center;
+            color: #888; font-family: Arial, sans-serif; pointer-events: none;
+            font-size: 12px; transition: opacity 0.3s;
+        }
+
+        /* 右下角座標樣式 */
+        #cam-info {
+            position: absolute; bottom: 10px; right: 15px;
+            color: #aaa; font-family: 'Consolas', 'Monaco', monospace; 
+            font-size: 12px; text-align: right; pointer-events: none;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+            line-height: 1.4; transition: opacity 0.3s; user-select: none;
+        }
+
+        .category { color: #aaa; font-size: 0.9em; margin-right: 5px; }
+        .shortcut { color: #ffeb3b; font-weight: bold; margin: 0 2px; }
+        .status-indicator { font-weight: bold; color: #ff5555; transition: color 0.3s; margin: 0 2px;}
+        .status-indicator.active { color: #55ff55; }
+        #weather-status { color: #88ccff; font-weight: bold; }
+
+        /* --- [新增] 手機版控制介面樣式 --- */
+        #mobile-controls {
+            display: none; /* 預設隱藏，JS 偵測到手機才開啟 */
+            position: absolute;
+            bottom: 20px;
+            left: 0;
+            width: 100%;
+            pointer-events: none; /* 讓點擊穿透空白處 */
+            z-index: 20;
+            padding: 0 10px;
+            box-sizing: border-box;
+        }
+
+        .ctrl-group {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            pointer-events: auto;
+        }
+
+        .ctrl-column {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .m-btn {
+            background: rgba(255, 255, 255, 0.15);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            color: white;
+            padding: 10px 15px;
+            border-radius: 20px;
+            font-size: 14px;
+            backdrop-filter: blur(4px);
+            text-shadow: 1px 1px 2px black;
+            user-select: none;
+            touch-action: manipulation;
+            text-align: center;
+            min-width: 60px;
+        }
+
+        .m-btn:active { background: rgba(255, 255, 255, 0.4); }
+        .m-btn.active { border-color: #55ff55; color: #55ff55; background: rgba(85, 255, 85, 0.1); }
+    </style>
+</head>
+<body>
+    <div id="info">
+        <div style="margin-bottom: 4px;">
+            <span class="shortcut">滾輪</span>:縮放 | 
+            <span class="shortcut">↑↓</span>:視角 | 
+            <span class="shortcut">Space</span>:重置 | 
+            <span class="shortcut">4</span>:<span id="rot-status" class="status-indicator">旋轉</span> | 
+            <span class="shortcut">F</span>:隱藏介面
+        </div>
+        <div>
+            <span class="shortcut">W</span>:<span id="weather-status">隨機</span> | 
+            <span class="shortcut">T</span>:<span id="density-status" class="status-indicator active">正常</span> | 
+            <span class="shortcut">L</span>:裝飾 | 
+            <span class="shortcut">M/E</span>:燈牌 | 
+            <span class="shortcut">1-3/0</span>:緞帶
+        </div>
+    </div>
+
+    <div id="cam-info">
+        CAM: 0, 0, 0<br>
+        Target: 0, 0, 0
+    </div>
+
+    <div id="hint">若鍵盤無反應，請先點擊一下畫面</div>
+
+    <div id="mobile-controls">
+        <div class="ctrl-group">
+            <div class="ctrl-column">
+                <div class="m-btn" id="btn-weather">天氣</div>
+                <div class="m-btn" id="btn-ribbon">緞帶</div>
+                <div class="m-btn" id="btn-density">密度</div>
+                <div class="m-btn" id="btn-ornament">裝飾</div>
+            </div>
+            <div class="ctrl-column" style="align-items: flex-end;">
+                 <div class="m-btn" id="btn-up">▲ 高度</div>
+                 <div class="m-btn" id="btn-down">▼ 高度</div>
+                 <div class="m-btn" id="btn-text">改字</div>
+                 <div class="m-btn" id="btn-rotate">旋轉</div>
+            </div>
+        </div>
+        <div style="text-align: center; margin-top: 10px; pointer-events: auto;">
+             <div class="m-btn" id="btn-reset" style="display: inline-block;">重置視角</div>
+        </div>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // --- 判斷裝置 ---
+        const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth < 800;
+
+        // 若是手機，調整 UI 顯示
+        if (isMobile) {
+            document.getElementById('info').style.display = 'none'; // 隱藏鍵盤說明
+            document.getElementById('hint').style.display = 'none';
+            document.getElementById('mobile-controls').style.display = 'block'; // 顯示觸控按鈕
+        }
+
+        // --- 全域狀態變數 ---
+        let isTreeRotating = false; 
+        let treeRotationAccumulator = 0;
+        
+        let weatherMode = 3; 
+        
+        let moveUp = false;
+        let moveDown = false;
+        let isUIVisible = true;
+
+        // 樹葉密度狀態
+        let densityMode = 1; 
+        const densityLevels = [12000, 28000, 60000]; 
+        const densityLabels = ["稀疏", "正常", "茂密"];
+        const maxTreeParticles = densityLevels[2]; 
+
+        // 緞帶狀態
+        let currentRibbonMode = 3; // 0:無, 1:白, 2:藍, 3:全
+
+        // --- 初始化場景 ---
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x000000, 0.0015);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 2000); 
+        // 手機版視角稍微拉遠一點
+        camera.position.set(0, 60, isMobile ? 200 : 160); 
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.capabilities.logarithmicDepthBuffer = true; 
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.target.set(0, 25, 0); 
+        controls.minDistance = 20;
+        controls.maxDistance = 450;
+        
+        // [修改] 手機版開啟縮放 (Pinch-to-zoom)，電腦版保持原本的 wheel 邏輯
+        if (isMobile) {
+            controls.enableZoom = true;
+        } else {
+            controls.enableZoom = false; 
+        }
+        controls.saveState();
+
+        // ==========================================================================
+        // --- 1. 製作毛茸茸質感的粒子聖誕樹 ---
+        // ==========================================================================
+        const treeParticlesCount = maxTreeParticles; 
+        const treeGeometry = new THREE.BufferGeometry();
+        const treePositions = new Float32Array(treeParticlesCount * 3);
+        const treeColors = new Float32Array(treeParticlesCount * 3);
+
+        for (let i = 0; i < treeParticlesCount; i++) {
+            const yNormalized = Math.pow(Math.random(), 1.5);
+            const y = yNormalized * 100; 
+            const baseRadius = (100 - y) * 0.27; 
+            const angle = y * 0.5 + Math.random() * Math.PI * 2;
+            const fuzzAmount = 2.0; 
+            const rFuzz = Math.random() * fuzzAmount;
+            const thetaFuzz = Math.random() * Math.PI * 2;
+            const phiFuzz = Math.acos(2 * Math.random() - 1);
+            let bx = Math.cos(angle) * baseRadius;
+            let by = y - 40;
+            let bz = Math.sin(angle) * baseRadius;
+            treePositions[i * 3] = bx + rFuzz * Math.sin(phiFuzz) * Math.cos(thetaFuzz);
+            treePositions[i * 3 + 1] = by + rFuzz * Math.cos(phiFuzz);
+            treePositions[i * 3 + 2] = bz + rFuzz * Math.sin(phiFuzz) * Math.sin(thetaFuzz);
+            
+            const baseBrightness = 0.05 + Math.random() * 0.1;
+            const heightBrightnessBoost = (1.0 - yNormalized) * 0.08; 
+            treeColors[i * 3] = Math.random() * 0.02; 
+            treeColors[i * 3 + 1] = baseBrightness + heightBrightnessBoost; 
+            treeColors[i * 3 + 2] = Math.random() * 0.05; 
+        }
+        treeGeometry.setAttribute('position', new THREE.BufferAttribute(treePositions, 3));
+        treeGeometry.setAttribute('color', new THREE.BufferAttribute(treeColors, 3));
+        
+        treeGeometry.setDrawRange(0, densityLevels[densityMode]);
+
+        const treeMaterial = new THREE.PointsMaterial({ size: 0.25, vertexColors: true, blending: THREE.AdditiveBlending, opacity: 1.0, transparent: true });
+        const tree = new THREE.Points(treeGeometry, treeMaterial);
+        scene.add(tree);
+
+        // ==========================================================================
+        // --- 2. 製作廣域物理飄動雪花 ---
+        // ==========================================================================
+        const snowCount = isMobile ? 3000 : 6000; // 手機版減少粒子優化效能
+        const snowGeometry = new THREE.BufferGeometry();
+        const snowPositions = new Float32Array(snowCount * 3);
+        const snowData = [];
+        const snowRangeXZ = 350; const snowRangeY = 250; const snowOffsetY = 100; 
+        
+        for (let i = 0; i < snowCount; i++) { 
+            snowPositions[i * 3] = (Math.random() - 0.5) * snowRangeXZ; 
+            snowPositions[i * 3 + 1] = Math.random() * snowRangeY + snowOffsetY; 
+            snowPositions[i * 3 + 2] = (Math.random() - 0.5) * snowRangeXZ; 
+            snowData.push({ 
+                baseSpeed: 0.05 + Math.random() * 0.1, 
+                phase: Math.random() * Math.PI * 2 
+            }); 
+        }
+        snowGeometry.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
+        const snowMaterial = new THREE.PointsMaterial({ color: 0xffffff, size: 0.4, transparent: true, opacity: 0.6 });
+        const snow = new THREE.Points(snowGeometry, snowMaterial); 
+        scene.add(snow);
+
+        // 天氣變數
+        let weatherTimer = 0;
+        let targetSnowMultiplier = 1.0; 
+        let currentSnowMultiplier = 1.0;
+        let targetWind = 0.02;          
+        let currentWind = 0.02;
+        let targetOpacity = 0.6;
+        
+        // ==========================================================================
+        // --- 3. 樹下虛化波紋 ---
+        // ==========================================================================
+        const rippleParticleCount = 800;
+        const rippleGeo = new THREE.BufferGeometry();
+        const ripplePos = new Float32Array(rippleParticleCount * 3);
+        const rippleCols = new Float32Array(rippleParticleCount * 3);
+        const rippleMaxRadius = 9.0; 
+        const rippleY = -42.5; 
+        for(let i=0; i<rippleParticleCount; i++) {
+            const r = Math.pow(Math.random(), 0.5) * rippleMaxRadius;
+            const angle = Math.random() * Math.PI * 2;
+            let alpha = Math.sin((r / rippleMaxRadius) * Math.PI);
+            alpha = Math.pow(alpha, 2) * 0.15; 
+            rippleCols[i*3] = alpha; rippleCols[i*3+1] = alpha; rippleCols[i*3+2] = alpha;
+            ripplePos[i*3] = Math.cos(angle) * r;
+            ripplePos[i*3+1] = rippleY;
+            ripplePos[i*3+2] = Math.sin(angle) * r;
+        }
+        rippleGeo.setAttribute('position', new THREE.BufferAttribute(ripplePos, 3));
+        rippleGeo.setAttribute('color', new THREE.BufferAttribute(rippleCols, 3));
+        const rippleMat = new THREE.PointsMaterial({ size: 1.2, vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false });
+        const underTreeRipple = new THREE.Points(rippleGeo, rippleMat);
+        scene.add(underTreeRipple);
+
+
+        // ==========================================================================
+        // --- 4. 製作自然凹凸雪堆 ---
+        // ==========================================================================
+        const pileLoops = 40; 
+        const particlesPerLoop = isMobile ? 1200 : 2500; 
+        const pileParticleCount = pileLoops * particlesPerLoop;
+        const pileGeo = new THREE.BufferGeometry();
+        const pilePos = new Float32Array(pileParticleCount * 3);
+        const pileCols = new Float32Array(pileParticleCount * 3);
+        const pileData = []; 
+        const innerRadius = 9.0; 
+        const maxPileRadius = 95.0; 
+        const snowBaseLevel = -43.0; 
+        const maxPileHeight = 3.5;    
+        for (let i = 0; i < pileParticleCount; i++) {
+            const distribution = Math.pow(Math.random(), 0.6); 
+            const radius = innerRadius + distribution * (maxPileRadius - innerRadius);
+            const angle = Math.random() * Math.PI * 2;
+            const radiusRatio = (radius - innerRadius) / (maxPileRadius - innerRadius);
+            let baseDome = Math.pow(1.0 - radiusRatio, 2.0) * maxPileHeight;
+            const noise1 = Math.sin(angle * 7.0 + radius * 0.3); 
+            const noise2 = Math.cos(angle * 13.0 - radius * 0.5); 
+            const noise3 = Math.sin(i * 0.1) * 0.3; 
+            let terrainNoise = (noise1 + noise2 + noise3) / 2.5;
+            terrainNoise *= Math.sin(radiusRatio * Math.PI); 
+            const finalY = snowBaseLevel + Math.max(0, baseDome + terrainNoise * 1.5);
+            let alphaShape = 1.0;
+            if (radiusRatio > 0.3) { alphaShape = Math.pow(1.0 - radiusRatio, 3.0); } else if (radiusRatio < 0.1) { alphaShape = radiusRatio / 0.1; }
+            alphaShape *= (0.5 + Math.random() * 0.5);
+            pileData.push({ radius: radius, angle: angle, y: finalY, });
+            const finalAlpha = alphaShape * 0.25; 
+            pileCols[i*3] = finalAlpha; pileCols[i*3+1] = finalAlpha; pileCols[i*3+2] = finalAlpha;
+            pilePos[i*3] = Math.cos(angle) * radius; pilePos[i*3+1] = finalY; pilePos[i*3+2] = Math.sin(angle) * radius;
+        }
+        pileGeo.setAttribute('position', new THREE.BufferAttribute(pilePos, 3));
+        pileGeo.setAttribute('color', new THREE.BufferAttribute(pileCols, 3));
+        const pileMat = new THREE.PointsMaterial({ size: 0.5, vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.8, depthWrite: false, });
+        const snowPileSystem = new THREE.Points(pileGeo, pileMat);
+        scene.add(snowPileSystem);
+
+        // ==========================================================================
+        // --- 5. 樹腳旁的巨型 QQ 糖裝飾 ---
+        // ==========================================================================
+        const gummyCount = 50; 
+        const particlesPerGummy = 150; 
+        const totalGummyParticles = gummyCount * particlesPerGummy;
+        
+        const gummyGeo = new THREE.BufferGeometry();
+        const gummyPos = new Float32Array(totalGummyParticles * 3);
+        const gummyCols = new Float32Array(totalGummyParticles * 3);
+        
+        const gummyColors = [ 0xffb6c1, 0xffdab9, 0xfffacd, 0x98fb98, 0xaeeeee, 0xdda0dd ];
+        let gIdx = 0;
+        for(let i=0; i<gummyCount; i++) {
+            const rBase = 40 + Math.random() * 35; 
+            const angleBase = Math.random() * Math.PI * 2;
+            const xBase = Math.cos(angleBase) * rBase;
+            const zBase = Math.sin(angleBase) * rBase;
+            const radiusRatio = (rBase - innerRadius) / (maxPileRadius - innerRadius);
+            let baseDome = Math.pow(1.0 - radiusRatio, 2.0) * maxPileHeight;
+            let noiseEst = (Math.sin(angleBase * 7.0 + rBase * 0.3) + Math.cos(angleBase * 13.0 - rBase * 0.5)) / 2.0;
+            noiseEst *= Math.sin(radiusRatio * Math.PI);
+            const yBase = snowBaseLevel + Math.max(0, baseDome + noiseEst * 1.5) + 0.5; 
+            const colorHex = gummyColors[Math.floor(Math.random() * gummyColors.length)];
+            const color = new THREE.Color(colorHex);
+            const gummyRotation = Math.random() * Math.PI;
+            const scaleX = 1.0 + Math.random() * 0.5;
+            const scaleY = 0.7 + Math.random() * 0.3; 
+            const scaleZ = 1.0 + Math.random() * 0.5;
+            for(let j=0; j<particlesPerGummy; j++) {
+                const rOff = Math.pow(Math.random(), 0.5) * 2.2; 
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                let lx = rOff * Math.sin(phi) * Math.cos(theta);
+                let ly = rOff * Math.cos(phi);
+                let lz = rOff * Math.sin(phi) * Math.sin(theta);
+                lx *= scaleX; ly *= scaleY; lz *= scaleZ;
+                if (ly < 0) ly *= 0.4;
+                const cosR = Math.cos(gummyRotation); const sinR = Math.sin(gummyRotation);
+                const rx = lx * cosR - lz * sinR;
+                const rz = lx * sinR + lz * cosR;
+                gummyPos[gIdx*3] = xBase + rx;
+                gummyPos[gIdx*3+1] = yBase + ly + 1.0; 
+                gummyPos[gIdx*3+2] = zBase + rz;
+                const intensity = 0.9 + Math.random() * 0.6;
+                gummyCols[gIdx*3] = color.r * intensity;
+                gummyCols[gIdx*3+1] = color.g * intensity;
+                gummyCols[gIdx*3+2] = color.b * intensity;
+                gIdx++;
+            }
+        }
+        gummyGeo.setAttribute('position', new THREE.BufferAttribute(gummyPos, 3));
+        gummyGeo.setAttribute('color', new THREE.BufferAttribute(gummyCols, 3));
+        const gummyMat = new THREE.PointsMaterial({ size: 0.6, vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.95 });
+        const gummies = new THREE.Points(gummyGeo, gummyMat);
+        scene.add(gummies);
+
+
+        // ==========================================================================
+        // --- 6. 製作星星與閃光 ---
+        // ==========================================================================
+        const starGeo = new THREE.BufferGeometry(); const starPoints = []; const starColors = [];
+        const outerRadiusMax = 5.5; const innerRadiusMax = 2.2; const thickness = 1.5; 
+        function getStarPoint(angle, r) { return { x: Math.cos(angle) * r, y: Math.sin(angle) * r }; }
+        const layers = 12; for (let l = 1; l <= layers; l++) { const layerProgress = l / layers; const currentOuter = outerRadiusMax * layerProgress; const currentInner = innerRadiusMax * layerProgress; let particlesPerSegment = Math.floor(70 * Math.pow(layerProgress, 2)) + 5; if (l === layers) particlesPerSegment = Math.floor(particlesPerSegment * 1.8); const brightness = Math.pow(layerProgress, 1.2); for (let i = 0; i < 10; i++) { const angle1 = (i / 10) * Math.PI * 2 + Math.PI / 2; const r1 = (i % 2 === 0) ? currentOuter : currentInner; const angle2 = ((i + 1) / 10) * Math.PI * 2 + Math.PI / 2; const r2 = ((i + 1) % 2 === 0) ? currentOuter : currentInner; const p1 = getStarPoint(angle1, r1); const p2 = getStarPoint(angle2, r2); for (let j = 0; j < particlesPerSegment; j++) { const t = j / particlesPerSegment; const x = p1.x * (1 - t) + p2.x * t; const y = p1.y * (1 - t) + p2.y * t; for(let k=0; k<2; k++) { starPoints.push( x + (Math.random()-0.5) * 0.4, y + (Math.random()-0.5) * 0.4, (Math.random() - 0.5) * thickness ); starColors.push(1.0 * brightness, 0.9 * brightness, 0.0); }}}}
+        starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPoints, 3)); starGeo.setAttribute('color', new THREE.Float32BufferAttribute(starColors, 3));
+        const starMat = new THREE.PointsMaterial({ size: 0.18, vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.8 });
+        const star = new THREE.Points(starGeo, starMat); star.position.set(0, 62, 0); scene.add(star);
+        const flashGeo = new THREE.BufferGeometry(); const flashPoints = [];
+        for(let i=0; i<600; i++) { const vx = Math.random() - 0.5; const vy = Math.random() - 0.5; const vz = Math.random() - 0.5; const len = Math.sqrt(vx*vx + vy*vy + vz*vz); const nx = vx / len; const ny = vy / len; const nz = vz / len; let r = Math.pow(Math.random(), 2) * 2.0; if (Math.random() > 0.90) r += Math.random() * 5.0; flashPoints.push(nx * r, ny * r, nz * r); }
+        flashGeo.setAttribute('position', new THREE.Float32BufferAttribute(flashPoints, 3));
+        const flashMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.3, blending: THREE.AdditiveBlending, transparent:true, opacity: 1.0 });
+        const flash = new THREE.Points(flashGeo, flashMat); flash.position.set(0, 62, 0); scene.add(flash);
+
+        // ==========================================================================
+        // --- 7. 製作流動絲綢緞帶 ---
+        // ==========================================================================
+        let ribbonData = { blue: { targetGrowth: 0, currentGrowth: 0 }, white: { targetGrowth: 0, currentGrowth: 0 } };
+        const ribbonSegments = 800; const ribbonWidthCount = 12; const ribbonParticleCount = ribbonSegments * ribbonWidthCount; 
+        const ribbonGeometry = new THREE.BufferGeometry(); const ribbonPositions = new Float32Array(ribbonParticleCount * 3); const ribbonColors = new Float32Array(ribbonParticleCount * 3); const ribbonBaseColor = new THREE.Color(0x33ccff); 
+        let idx = 0; for (let i = 0; i < ribbonSegments; i++) { for (let j = 0; j < ribbonWidthCount; j++) { const centerIndex = (ribbonWidthCount - 1) / 2; const distanceFromCenter = Math.abs(j - centerIndex) / centerIndex; const baseOpacity = 0.8; const fadeStrength = 0.3; const edgeAlpha = baseOpacity - Math.pow(distanceFromCenter, 2) * fadeStrength; const textureAlpha = 0.5 + Math.random() * 0.5; const finalAlpha = Math.max(0.05, edgeAlpha * textureAlpha); ribbonColors[idx * 3] = ribbonBaseColor.r * finalAlpha; ribbonColors[idx * 3 + 1] = ribbonBaseColor.g * finalAlpha; ribbonColors[idx * 3 + 2] = ribbonBaseColor.b * finalAlpha; idx++; }}
+        ribbonGeometry.setAttribute('position', new THREE.BufferAttribute(ribbonPositions, 3)); ribbonGeometry.setAttribute('color', new THREE.BufferAttribute(ribbonColors, 3)); ribbonGeometry.setDrawRange(0, 0);
+        const ribbonMaterial = new THREE.PointsMaterial({ size: 0.15, vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.8, depthWrite: false });
+        const ribbon = new THREE.Points(ribbonGeometry, ribbonMaterial); scene.add(ribbon);
+        const whiteRibbonGeometry = new THREE.BufferGeometry(); const whiteRibbonPositions = new Float32Array(ribbonParticleCount * 3); const whiteRibbonColors = new Float32Array(ribbonParticleCount * 3); const whiteRibbonBaseColor = new THREE.Color(0xffffff); 
+        idx = 0; for (let i = 0; i < ribbonSegments; i++) { for (let j = 0; j < ribbonWidthCount; j++) { const centerIndex = (ribbonWidthCount - 1) / 2; const distanceFromCenter = Math.abs(j - centerIndex) / centerIndex; const baseOpacity = 0.7; const fadeStrength = 0.3; const edgeAlpha = baseOpacity - Math.pow(distanceFromCenter, 2) * fadeStrength; const textureAlpha = 0.5 + Math.random() * 0.5; const finalAlpha = Math.max(0.05, edgeAlpha * textureAlpha); whiteRibbonColors[idx * 3] = whiteRibbonBaseColor.r * finalAlpha; whiteRibbonColors[idx * 3 + 1] = whiteRibbonBaseColor.g * finalAlpha; whiteRibbonColors[idx * 3 + 2] = whiteRibbonBaseColor.b * finalAlpha; idx++; }}
+        whiteRibbonGeometry.setAttribute('position', new THREE.BufferAttribute(whiteRibbonPositions, 3)); whiteRibbonGeometry.setAttribute('color', new THREE.BufferAttribute(whiteRibbonColors, 3)); whiteRibbonGeometry.setDrawRange(0, 0);
+        const whiteRibbonMaterial = new THREE.PointsMaterial({ size: 0.15, vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.7, depthWrite: false });
+        const whiteRibbon = new THREE.Points(whiteRibbonGeometry, whiteRibbonMaterial); scene.add(whiteRibbon);
+
+        // ==========================================================================
+        // --- 8. 彩色發光裝飾物 ---
+        // ==========================================================================
+        const ornamentClusterCount = 380; 
+        const particlesPerCluster = 30;    
+        const totalOrnamentParticles = ornamentClusterCount * particlesPerCluster;
+        const ornamentGeo = new THREE.BufferGeometry();
+        const ornamentPos = new Float32Array(totalOrnamentParticles * 3); 
+        const ornamentCols = new Float32Array(totalOrnamentParticles * 3);
+        const ornamentLocalPos = new Float32Array(totalOrnamentParticles * 3); 
+        const clusterData = []; 
+        const colorsList2 = [ new THREE.Color(1, 0.1, 0.1), new THREE.Color(0.1, 1, 0.1), new THREE.Color(0.2, 0.5, 1), new THREE.Color(1, 0.8, 0), new THREE.Color(0.8, 0, 1) ];
+        let ornIdx = 0;
+        for(let i=0; i<ornamentClusterCount; i++){ 
+            const y = Math.random() * 95; const maxRadius = (100 - y) * 0.28; const rCenter = Math.sqrt(Math.random()) * maxRadius + 0.5; const angleCenter = Math.random() * Math.PI * 2; 
+            const centerX = Math.cos(angleCenter) * rCenter; const centerY = y - 40; const centerZ = Math.sin(angleCenter) * rCenter;
+            const col = colorsList2[Math.floor(Math.random() * colorsList2.length)]; 
+            const isGlowing = Math.random() > 0.3; 
+            let intensityBoost = isGlowing ? 2.5 : 0.7;
+            const baseR = col.r * intensityBoost; const baseG = col.g * intensityBoost; const baseB = col.b * intensityBoost;
+            clusterData.push({ x: centerX, y: centerY, z: centerZ, r: baseR, g: baseG, b: baseB });
+            const clusterRadius = 0.6; 
+            for(let j=0; j<particlesPerCluster; j++) {
+                const theta = Math.random() * Math.PI * 2; const phi = Math.acos(2 * Math.random() - 1); const rLocal = (0.2 + Math.random() * 0.8) * clusterRadius; 
+                const lx = rLocal * Math.sin(phi) * Math.cos(theta); const ly = rLocal * Math.sin(phi) * Math.sin(theta); const lz = rLocal * Math.cos(phi);
+                ornamentLocalPos[ornIdx*3] = lx; ornamentLocalPos[ornIdx*3+1] = ly; ornamentLocalPos[ornIdx*3+2] = lz;
+                ornamentPos[ornIdx*3] = centerX + lx; ornamentPos[ornIdx*3+1] = centerY + ly; ornamentPos[ornIdx*3+2] = centerZ + lz;
+                const colorVar = 0.8 + Math.random() * 0.4;
+                ornamentCols[ornIdx*3] = baseR * colorVar; ornamentCols[ornIdx*3+1] = baseG * colorVar; ornamentCols[ornIdx*3+2] = baseB * colorVar; 
+                ornIdx++;
+            }
+        }
+        ornamentGeo.setAttribute('position', new THREE.BufferAttribute(ornamentPos, 3)); ornamentGeo.setAttribute('color', new THREE.BufferAttribute(ornamentCols, 3));
+        const ornamentMat = new THREE.PointsMaterial({ size: 0.12, vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, opacity: 1.0 });
+        const ornaments = new THREE.Points(ornamentGeo, ornamentMat); scene.add(ornaments); 
+
+        // ==========================================================================
+        // --- 9. Merry Christmas 霓虹燈牌 ---
+        // ==========================================================================
+        function createTextTexture(text, color) { 
+            const canvas = document.createElement('canvas'); const ctx = canvas.getContext('2d'); 
+            const textLen = text.length;
+            canvas.width = Math.max(512, textLen * 40); 
+            canvas.height = 128; 
+            ctx.font = 'bold 50px "Arial Black", Gadget, sans-serif'; 
+            ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; 
+            ctx.shadowColor = color; ctx.shadowBlur = 25; ctx.fillStyle = color; 
+            ctx.fillText(text, canvas.width / 2, canvas.height / 2); 
+            ctx.shadowBlur = 5; ctx.fillStyle = '#ffffff'; 
+            ctx.fillText(text, canvas.width / 2, canvas.height / 2); 
+            const texture = new THREE.CanvasTexture(canvas); texture.needsUpdate = true; return texture; 
+        }
+        
+        let signText = "Merry Christmas";
+        const signTexture = createTextTexture(signText, "#ff0044");
+        const signMaterial = new THREE.SpriteMaterial({ map: signTexture, transparent: true, blending: THREE.AdditiveBlending, opacity: 0.95 });
+        const signSprite = new THREE.Sprite(signMaterial); signSprite.scale.set(72, 18, 1); 
+        const signBaseY = 40; signSprite.position.set(0, signBaseY, 18); scene.add(signSprite);
+        const signLight = new THREE.PointLight(0xff0044, 1.5, 60); signLight.position.set(0, signBaseY, 20); scene.add(signLight);
+
+        function updateSign(text) {
+            signText = text;
+            const newTex = createTextTexture(signText, "#ff0044");
+            signMaterial.map = newTex;
+            const widthScale = Math.max(72, text.length * 4);
+            signSprite.scale.set(widthScale, 18, 1);
+        }
+
+        // --- 慣性計算變數 ---
+        let lastAzimuth = 0;
+        let snowInertiaVelocity = 0; 
+        let pileRotation = 0;
+
+        // 定點縮放 (保留電腦版功能)
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        
+        if (!isMobile) {
+            window.addEventListener('wheel', (event) => {
+                event.preventDefault();
+                mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+                mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+                raycaster.setFromCamera(mouse, camera);
+                const targetDistance = camera.position.distanceTo(controls.target);
+                const direction = raycaster.ray.direction.clone();
+                const moveDistance = targetDistance * 0.1; 
+
+                if (event.deltaY < 0) {
+                    camera.position.addScaledVector(direction, moveDistance);
+                    const mouseWorldPos = new THREE.Vector3();
+                    raycaster.ray.at(targetDistance, mouseWorldPos);
+                    controls.target.lerp(mouseWorldPos, 0.1);
+                } else {
+                    camera.position.addScaledVector(direction, -moveDistance);
+                }
+                controls.update();
+            }, { passive: false });
+        }
+
+        // [新增] 右下角座標顯示
+        const camInfo = document.getElementById("cam-info");
+
+        // --- 功能封裝函數 (供鍵盤和手機按鈕共用) ---
+        function toggleWeather() {
+            weatherMode = (weatherMode + 1) % 4;
+            const statusMap = ["平靜", "風雪", "暴風雪", "隨機"];
+            // 若為手機版，可考慮加個 toast 提示，這裡僅更新 UI
+            if(!isMobile) document.getElementById('weather-status').innerText = statusMap[weatherMode];
+        }
+
+        function toggleRibbon() {
+            currentRibbonMode = (currentRibbonMode + 1) % 4;
+            const modeStr = String(currentRibbonMode);
+            setMode(modeStr);
+        }
+
+        function toggleDensity() {
+            densityMode = (densityMode + 1) % 3;
+            const count = densityLevels[densityMode];
+            const label = densityLabels[densityMode];
+            tree.geometry.setDrawRange(0, count);
+            if (!isMobile) {
+                const denStatus = document.getElementById('density-status');
+                denStatus.textContent = label.replace("樹葉: ", "").replace("]", "");
+                if (densityMode > 0) denStatus.classList.add('active'); else denStatus.classList.remove('active');
+            }
+        }
+
+        function toggleRotate() {
+            isTreeRotating = !isTreeRotating;
+            const btn = document.getElementById('btn-rotate');
+            if (isMobile && btn) {
+                 if(isTreeRotating) btn.classList.add('active'); else btn.classList.remove('active');
+            }
+            if (!isMobile) {
+                const rotStatusEl = document.getElementById('rot-status');
+                if (isTreeRotating) { rotStatusEl.textContent = '開'; rotStatusEl.classList.add('active'); } else { rotStatusEl.textContent = '停'; rotStatusEl.classList.remove('active'); }
+            }
+        }
+
+        function editText() {
+            const text = prompt("請輸入燈牌文字:", signText);
+            if (text !== null) updateSign(text);
+        }
+
+        function resetView() {
+            controls.reset();
+            controls.target.set(0, 25, 0); 
+        }
+
+        function toggleOrnaments() {
+            ornaments.visible = !ornaments.visible;
+            const btn = document.getElementById('btn-ornament');
+            if (isMobile && btn) {
+                 if(ornaments.visible) btn.classList.add('active'); else btn.classList.remove('active');
+            }
+        }
+
+        // --- [新增] 手機按鈕監聽 ---
+        if (isMobile) {
+            document.getElementById('btn-weather').addEventListener('click', toggleWeather);
+            document.getElementById('btn-ribbon').addEventListener('click', toggleRibbon);
+            document.getElementById('btn-density').addEventListener('click', toggleDensity);
+            document.getElementById('btn-rotate').addEventListener('click', toggleRotate);
+            document.getElementById('btn-text').addEventListener('click', editText);
+            document.getElementById('btn-reset').addEventListener('click', resetView);
+            
+            // 裝飾開關預設是亮的，所以初始化按鈕狀態
+            const ornBtn = document.getElementById('btn-ornament');
+            ornBtn.classList.add('active');
+            ornBtn.addEventListener('click', toggleOrnaments);
+
+            // 長按控制高度
+            const btnUp = document.getElementById('btn-up');
+            const btnDown = document.getElementById('btn-down');
+            
+            btnUp.addEventListener('touchstart', (e) => { e.preventDefault(); moveUp = true; });
+            btnUp.addEventListener('touchend', (e) => { e.preventDefault(); moveUp = false; });
+            btnDown.addEventListener('touchstart', (e) => { e.preventDefault(); moveDown = true; });
+            btnDown.addEventListener('touchend', (e) => { e.preventDefault(); moveDown = false; });
+        }
+
+        // --- 動畫循環 ---
+        function animate() {
+            requestAnimationFrame(animate);
+            const time = Date.now() * 0.001; 
+            const deltaTime = 0.016; 
+
+            // 視角上下移動
+            const moveSpeed = 1.0;
+            if (moveUp) { camera.position.y += moveSpeed; controls.target.y += moveSpeed; }
+            if (moveDown) { camera.position.y -= moveSpeed; controls.target.y -= moveSpeed; }
+
+            // 更新座標資訊
+            if (isUIVisible) {
+                const cx = Math.round(camera.position.x);
+                const cy = Math.round(camera.position.y);
+                const cz = Math.round(camera.position.z);
+                const tx = Math.round(controls.target.x);
+                const ty = Math.round(controls.target.y);
+                const tz = Math.round(controls.target.z);
+                camInfo.innerHTML = `CAM: ${cx}, ${cy}, ${cz}<br>Target: ${tx}, ${ty}, ${tz}`;
+                camInfo.style.opacity = '1';
+            } else {
+                camInfo.style.opacity = '0';
+            }
+
+            // 天氣控制
+            if (weatherMode === 0) {
+                targetSnowMultiplier = 1.0; targetWind = 0.02; targetOpacity = 0.6;
+                if(!isMobile) document.getElementById('weather-status').innerText = "平靜";
+            } else if (weatherMode === 1) {
+                targetSnowMultiplier = 3.0; targetWind = 0.15; targetOpacity = 0.8;
+                if(!isMobile) document.getElementById('weather-status').innerText = "風雪";
+            } else if (weatherMode === 2) {
+                targetSnowMultiplier = 8.0; targetWind = 0.5; targetOpacity = 1.0;
+                if(!isMobile) document.getElementById('weather-status').innerText = "暴風雪";
+            } else {
+                weatherTimer += deltaTime;
+                if (weatherTimer > 10.0) { 
+                    weatherTimer = 0;
+                    const rand = Math.random();
+                    if (rand < 0.33) {
+                        targetSnowMultiplier = 1.0; targetWind = 0.02; targetOpacity = 0.6;
+                    } else if (rand < 0.66) {
+                        targetSnowMultiplier = 3.0; targetWind = 0.15; targetOpacity = 0.8;
+                    } else {
+                        targetSnowMultiplier = 8.0; targetWind = 0.5; targetOpacity = 1.0;
+                    }
+                }
+                if(!isMobile) document.getElementById('weather-status').innerText = "隨機";
+            }
+            
+            currentSnowMultiplier += (targetSnowMultiplier - currentSnowMultiplier) * 0.01;
+            currentWind += (targetWind - currentWind) * 0.01;
+            snowMaterial.opacity += (targetOpacity - snowMaterial.opacity) * 0.01;
+
+            controls.update(); 
+
+            const currentAzimuth = controls.getAzimuthalAngle();
+            let azimuthDelta = currentAzimuth - lastAzimuth;
+            if (azimuthDelta > Math.PI) azimuthDelta -= Math.PI * 2;
+            if (azimuthDelta < -Math.PI) azimuthDelta += Math.PI * 2;
+            if (Math.abs(azimuthDelta) > 1.0) azimuthDelta = 0;
+            lastAzimuth = currentAzimuth;
+            snowInertiaVelocity += (azimuthDelta * 50 - snowInertiaVelocity) * 0.05; 
+            snowInertiaVelocity *= 0.95; 
+
+            if (isTreeRotating) {
+                treeRotationAccumulator += deltaTime; 
+                tree.rotation.y += 0.003;
+                star.rotation.y += 0.003; 
+            }
+            
+            star.rotation.z = Math.sin(time) * 0.1;
+
+            const pulseFactor = 1.0 + Math.sin(time * 3) * 0.3; 
+            const ornPosArr = ornamentGeo.attributes.position.array;
+            
+            if (isTreeRotating) {
+                 for(let i=0; i < ornamentClusterCount; i++) {
+                    const center = clusterData[i];
+                    const cosRot = Math.cos(0.003); const sinRot = Math.sin(0.003);
+                    const newX = center.x * cosRot - center.z * sinRot; const newZ = center.x * sinRot + center.z * cosRot;
+                    center.x = newX; center.z = newZ;
+                    for(let j=0; j < particlesPerCluster; j++) {
+                        const idx = i * particlesPerCluster + j;
+                        ornPosArr[idx*3] = center.x + ornamentLocalPos[idx*3] * pulseFactor;
+                        ornPosArr[idx*3+1] = center.y + ornamentLocalPos[idx*3+1] * pulseFactor;
+                        ornPosArr[idx*3+2] = center.z + ornamentLocalPos[idx*3+2] * pulseFactor;
+                    }
+                 }
+            } else {
+                for(let i=0; i < ornamentClusterCount; i++) {
+                    const center = clusterData[i];
+                    for(let j=0; j < particlesPerCluster; j++) {
+                        const idx = i * particlesPerCluster + j;
+                        ornPosArr[idx*3] = center.x + ornamentLocalPos[idx*3] * pulseFactor;
+                        ornPosArr[idx*3+1] = center.y + ornamentLocalPos[idx*3+1] * pulseFactor;
+                        ornPosArr[idx*3+2] = center.z + ornamentLocalPos[idx*3+2] * pulseFactor;
+                    }
+                }
+            }
+            ornamentGeo.attributes.position.needsUpdate = true;
+
+            signSprite.position.y = signBaseY + Math.sin(time * 2) * 0.5;
+            signLight.position.y = signSprite.position.y;
+            signLight.intensity = 1.5 + Math.sin(time * 4) * 0.3; 
+
+            const snowPos = snow.geometry.attributes.position.array;
+            for (let i = 0; i < snowCount; i++) {
+                const idx = i * 3; const data = snowData[i];
+                snowPos[idx + 1] -= data.baseSpeed * currentSnowMultiplier;
+                snowPos[idx] += Math.sin(time * 2 + data.phase) * currentWind;
+                snowPos[idx + 2] += Math.cos(time * 1.5 + data.phase) * currentWind;
+
+                if (Math.abs(snowInertiaVelocity) > 0.01) {
+                    const x = snowPos[idx]; const z = snowPos[idx + 2];
+                    const angle = snowInertiaVelocity * 0.02 * (1 + Math.random()*0.5); 
+                    const cosA = Math.cos(angle); const sinA = Math.sin(angle);
+                    snowPos[idx] = x * cosA - z * sinA; snowPos[idx + 2] = x * sinA + z * cosA;
+                }
+                const bottomLimit = -50;
+                if (snowPos[idx + 1] < bottomLimit) {
+                    snowPos[idx + 1] = snowRangeY + snowOffsetY - (Math.random() * 20);
+                    snowPos[idx] = (Math.random() - 0.5) * snowRangeXZ;
+                    snowPos[idx + 2] = (Math.random() - 0.5) * snowRangeXZ;
+                }
+            }
+            snow.geometry.attributes.position.needsUpdate = true;
+
+            pileRotation -= 0.0002; 
+            const pilePosArr = snowPileSystem.geometry.attributes.position.array;
+            for (let i = 0; i < pileParticleCount; i++) {
+                const data = pileData[i];
+                const idx = i * 3;
+                const currentAngle = data.angle + pileRotation;
+                pilePosArr[idx] = Math.cos(currentAngle) * data.radius;
+                pilePosArr[idx+1] = data.y; 
+                pilePosArr[idx+2] = Math.sin(currentAngle) * data.radius;
+            }
+            snowPileSystem.geometry.attributes.position.needsUpdate = true;
+
+
+            const starY = 62 + Math.sin(time * 2) * 0.2; star.position.y = starY; flash.position.y = starY; 
+            flash.material.size = 0.3 + Math.sin(time * 5) * 0.05; flash.material.opacity = 0.85 + Math.sin(time * 8) * 0.15;
+
+            ribbonData.blue.currentGrowth += (ribbonData.blue.targetGrowth - ribbonData.blue.currentGrowth) * 0.02;
+            ribbonData.white.currentGrowth += (ribbonData.white.targetGrowth - ribbonData.white.currentGrowth) * 0.02;
+            ribbon.geometry.setDrawRange(0, Math.floor(ribbonParticleCount * ribbonData.blue.currentGrowth));
+            whiteRibbon.geometry.setDrawRange(0, Math.floor(ribbonParticleCount * ribbonData.white.currentGrowth));
+
+            const positions = ribbon.geometry.attributes.position.array;
+            for (let i = 0; i < ribbonSegments; i++) { const t = i / ribbonSegments; const spineAngle = t * Math.PI * 2 * 6 + treeRotationAccumulator * 0.3; const spineRadius = (1 - t) * 30 + 3; const verticalWave = Math.sin(t * 12 - time * 2) * 0.8; const spineY = -40 + t * 100 + verticalWave; const centerX = Math.cos(spineAngle) * spineRadius; const centerZ = Math.sin(spineAngle) * spineRadius; for (let j = 0; j < ribbonWidthCount; j++) { const idx = i * ribbonWidthCount + j; const widthFactor = (j / (ribbonWidthCount - 1)) - 0.5; const ribbonWidth = 1.6; const normalX = Math.cos(spineAngle); const normalZ = Math.sin(spineAngle); const flutter = Math.sin(t * 20 + time * 5) * 0.2; positions[idx*3] = centerX + normalX * (widthFactor * ribbonWidth + flutter); positions[idx*3+1] = spineY + widthFactor * 0.5; positions[idx*3+2] = centerZ + normalZ * (widthFactor * ribbonWidth + flutter); }}
+            ribbon.geometry.attributes.position.needsUpdate = true;
+            const wPositions = whiteRibbon.geometry.attributes.position.array;
+            for (let i = 0; i < ribbonSegments; i++) { const t = i / ribbonSegments; const spineAngle = t * Math.PI * 2 * -6 + treeRotationAccumulator * 0.3 + Math.PI; const spineRadius = (1 - t) * 30; const verticalWave = Math.sin(t * 12 - time * 2) * 0.8; const spineY = -40 + t * 100 + verticalWave; const centerX = Math.cos(spineAngle) * spineRadius; const centerZ = Math.sin(spineAngle) * spineRadius; for (let j = 0; j < ribbonWidthCount; j++) { const idx = i * ribbonWidthCount + j; const widthFactor = (j / (ribbonWidthCount - 1)) - 0.5; const ribbonWidth = 1.6; const normalX = Math.cos(spineAngle); const normalZ = Math.sin(spineAngle); const flutter = Math.sin(t * 20 + time * 5) * 0.2; wPositions[idx*3] = centerX + normalX * (widthFactor * ribbonWidth + flutter); wPositions[idx*3+1] = spineY + widthFactor * 0.5; wPositions[idx*3+2] = centerZ + normalZ * (widthFactor * ribbonWidth + flutter); }}
+            whiteRibbon.geometry.attributes.position.needsUpdate = true;
+
+            renderer.render(scene, camera);
+        }
+
+        function setMode(mode) {
+            if (mode === '1') { ribbonData.white.targetGrowth = 1.0; ribbonData.blue.targetGrowth = 0.0; } else if (mode === '2') { ribbonData.blue.targetGrowth = 1.0; ribbonData.white.targetGrowth = 0.0; } else if (mode === '3') { ribbonData.blue.targetGrowth = 1.0; ribbonData.white.targetGrowth = 1.0; } else if (mode === '0') { ribbonData.blue.targetGrowth = 0.0; ribbonData.white.targetGrowth = 0.0; }
+        }
+
+        window.addEventListener('keydown', (event) => {
+            if (event.code === 'KeyW') { toggleWeather(); return; }
+            if (event.code === 'KeyE') { editText(); return; }
+            if (event.code === 'KeyF') {
+                isUIVisible = !isUIVisible;
+                document.getElementById('info').style.opacity = isUIVisible ? '1' : '0';
+                document.getElementById('hint').style.opacity = isUIVisible ? '1' : '0';
+                document.getElementById('cam-info').style.opacity = isUIVisible ? '1' : '0';
+                return;
+            }
+            if (event.code === 'KeyT') { toggleDensity(); return; }
+            if (event.code === 'KeyL') { toggleOrnaments(); return; }
+            if (event.code === 'ArrowUp') moveUp = true;
+            if (event.code === 'ArrowDown') moveDown = true;
+            if (event.code === 'Space') { resetView(); return; }
+            if (event.code === 'KeyM') {
+                const visible = !signSprite.visible;
+                signSprite.visible = visible;
+                signLight.visible = visible;
+                return;
+            }
+            if (event.key === '4') { toggleRotate(); return; }
+            if (['0','1','2','3'].includes(event.key)) {
+                currentRibbonMode = parseInt(event.key); // 同步變數
+                setMode(event.key);
+            }
+        });
+
+        window.addEventListener('keyup', (event) => {
+            if (event.code === 'ArrowUp') moveUp = false;
+            if (event.code === 'ArrowDown') moveDown = false;
+        });
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
